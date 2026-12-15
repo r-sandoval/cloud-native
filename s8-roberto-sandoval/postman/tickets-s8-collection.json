@@ -1,0 +1,120 @@
+{
+  "info": {
+    "name": "Duoc UC CDY2204 - Semana 8 Tickets Async",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "bearerToken", "value": "" },
+    { "key": "ticketId", "value": "TCK-12345678" },
+    { "key": "eventoId", "value": "EVT-2026-01" },
+    { "key": "usuarioId", "value": "USR-001" }
+  ],
+  "item": [
+    {
+      "name": "1. Generar Ticket (Envia a Cola 1)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"eventoId\": \"{{eventoId}}\",\n  \"usuarioId\": \"{{usuarioId}}\",\n  \"asiento\": \"VIP-10\",\n  \"precio\": 25000,\n  \"forzarError\": false\n}"
+        },
+        "url": "{{baseUrl}}/api/tickets"
+      }
+    },
+    {
+      "name": "2. Generar Ticket con Error (Envia a Cola 2)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"eventoId\": \"{{eventoId}}\",\n  \"usuarioId\": \"{{usuarioId}}\",\n  \"asiento\": \"VIP-11\",\n  \"precio\": -500,\n  \"forzarError\": true\n}"
+        },
+        "url": "{{baseUrl}}/api/tickets"
+      }
+    },
+    {
+      "name": "3. Consumir Cola 1 y Guardar en Oracle Cloud",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{bearerToken}}" }
+        ],
+        "url": "{{baseUrl}}/api/tickets/cola1/consumir?maxMensajes=20"
+      }
+    },
+    {
+      "name": "4. Listar Registros Guardados en Oracle Cloud",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{bearerToken}}" }
+        ],
+        "url": "{{baseUrl}}/api/tickets/cola1/oracle"
+      }
+    },
+    {
+      "name": "5. Subir Ticket a S3",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{bearerToken}}" }
+        ],
+        "url": "{{baseUrl}}/api/tickets/{{ticketId}}/s3"
+      }
+    },
+    {
+      "name": "6. Descargar Tickets por Usuario o Evento (Rol Descarga)",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{bearerToken}}" }
+        ],
+        "url": "{{baseUrl}}/api/tickets/download?usuarioId={{usuarioId}}&eventoId={{eventoId}}"
+      }
+    },
+    {
+      "name": "7. Modificar Detalles del Ticket",
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"asiento\": \"PLATEA-05\",\n  \"precio\": 30000,\n  \"estado\": \"VENDIDO\"\n}"
+        },
+        "url": "{{baseUrl}}/api/tickets/{{ticketId}}"
+      }
+    },
+    {
+      "name": "8. Eliminar Ticket Especifico",
+      "request": {
+        "method": "DELETE",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{bearerToken}}" }
+        ],
+        "url": "{{baseUrl}}/api/tickets/{{ticketId}}"
+      }
+    },
+    {
+      "name": "9. Estadisticas de Ventas y Reservas por Evento",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{bearerToken}}" }
+        ],
+        "url": "{{baseUrl}}/api/tickets/stats/events/{{eventoId}}"
+      }
+    }
+  ]
+}

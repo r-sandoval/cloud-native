@@ -1,0 +1,661 @@
+=== ESTRUCTURA ===
+.
+./.DS_Store
+./.github
+./.github/workflows
+./.github/workflows/ci-cd.yml
+./Dockerfile
+./README.md
+./app-temp.jar
+./docker-compose.yml
+./docs
+./docs/api-gateway-b2c-issuer.md
+./docs/datos-conexion.md
+./pom.xml
+./revision.txt
+./src
+./src/.DS_Store
+./src/main
+./src/main/.DS_Store
+./src/main/java
+./src/main/java/.DS_Store
+./src/main/java/com
+./src/main/java/com/.DS_Store
+./src/main/java/com/example
+./src/main/resources
+./src/main/resources/application.properties
+./target
+./tickets-api-amd64-v2.tar
+./tickets-api-amd64.tar
+./tickets-api.tar.gz
+
+=== BUILD / DOCKER / CONFIG ===
+
+--- ./Dockerfile ---
+##
+# Multi-stage Dockerfile for building and running the IDaaS + S3 integration
+# application. The first stage uses Maven to build the Spring Boot JAR,
+# and the second stage packages the JAR into a slim JRE image.
+##
+
+# ----------- Build Stage -----------
+FROM maven:3.9.6-eclipse-temurin-17 AS builder
+WORKDIR /workspace
+
+COPY pom.xml .
+# Preload dependencies (optional, speeds up builds in CI)
+RUN mvn -q -B dependency:go-offline
+
+COPY src ./src
+RUN mvn -q -B package -DskipTests
+
+# ----------- Runtime Stage -----------
+FROM eclipse-temurin:17-jre-jammy
+WORKDIR /app
+
+# Copy the JAR from the builder stage
+COPY --from=builder /workspace/target/idass-s3-project-0.0.1-SNAPSHOT.jar app.jar
+
+EXPOSE 8080
+
+# Default command; relies on the issuer and AWS configuration to be provided
+# via environment variables or application.yml
+ENTRYPOINT ["java", "-jar", "app.jar"]
+--- ./docker-compose.yml ---
+# This docker-compose file is used to run the application on an EC2 instance.
+# It uses environment variables for configuration so that secrets are not
+# hard-coded. The pipeline will generate an application.yml file with
+# properties for AWS and OAuth2 and place it in the same directory.
+
+services:
+  app:
+    image: ${IMAGE_NAME}
+    container_name: idass-s3-app
+    restart: always
+    ports:
+      - "8080:8080"
+    environment:
+      AWS_ACCESS_KEY_ID: ***OCULTO***
+      AWS_SECRET_ACCESS_KEY: ***OCULTO***
+      AWS_SESSION_TOKEN: ***OCULTO***
+      AWS_REGION: ${AWS_REGION}
+      AWS_S3_BUCKET_NAME: ${AWS_S3_BUCKET_NAME}
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: ${SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI}
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: ${SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI}
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_AUDIENCE: ${SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_AUDIENCE}
+    volumes:
+      # Mount the generated application.yml so Spring can pick up the
+      # configuration from file. See README for details.
+      - ./application.yml:/app/config/application.yml:ro
+    command: >
+      java -jar app.jar --spring.config.additional-location=file:/app/config/
+
+--- ./pom.xml ---
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.1.0</version>
+        <relativePath/> <!-- lookup parent from repository -->
+    </parent>
+
+    <groupId>com.example</groupId>
+    <artifactId>idass-s3-project</artifactId>
+    <version>0.0.1-SNAPSHOT</version>
+    <name>IDaaS S3 Integration Example</name>
+    <description>Spring Boot application demonstrating secure integration with AWS S3 using JWT authentication.</description>
+    <packaging>jar</packaging>
+
+    <properties>
+        <java.version>17</java.version>
+        <lombok.version>1.18.36</lombok.version>
+    </properties>
+
+    <dependencies>
+        <!-- Spring Boot web starter -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <!-- Spring Boot security starter -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+        <!-- Actuator for exposing health endpoint -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <!-- OAuth2 resource server and JWT support -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-oauth2-jose</artifactId>
+        </dependency>
+        <!-- AWS SDK for S3 (v1) -->
+        <dependency>
+            <groupId>com.amazonaws</groupId>
+            <artifactId>aws-java-sdk-s3</artifactId>
+            <version>1.12.653</version>
+        </dependency>
+        <!-- Lombok for boilerplate reduction -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <!-- Testing -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <source>${java.version}</source>
+                    <target>${java.version}</target>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>
+--- ./src/main/resources/application.properties ---
+server.port=8080
+
+aws.region=us-east-1
+aws.s3.bucket-name=rober-tickets-eventos-2026
+aws.access-key= ***OCULTO***
+aws.secret-key= ***OCULTO***
+aws.session-token= ***OCULTO***
+
+spring.security.oauth2.resourceserver.jwt.issuer-uri=https://duocazurerober.b2clogin.com/tfp/58e10a15-d645-4537-93e1-d97ceced4503/b2c_1_evento_tickets/v2.0/
+spring.security.oauth2.resourceserver.jwt.audience=531f28c7-d753-4af3-bcf1-2ad0db76409b
+
+management.endpoints.web.exposure.include=health
+
+=== JAVA ===
+
+--- ./src/main/java/com/example/idasss3/S3IntegrationApplication.java ---
+package com.example.idasss3;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * Entry point for the IDaaS + S3 integration example.
+ */
+@SpringBootApplication
+public class S3IntegrationApplication {
+
+    public static void main(String[] args) {
+        SpringApplication.run(S3IntegrationApplication.class, args);
+    }
+}
+--- ./src/main/java/com/example/idasss3/config/SecurityConfig.java ---
+package com.example.idasss3.config;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtValidators;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.web.SecurityFilterChain;
+
+import java.util.List;
+
+@Configuration
+@EnableMethodSecurity
+public class SecurityConfig {
+
+    private static final String CLIENT_ID = "531f28c7-d753-4af3-bcf1-2ad0db76409b";
+    private static final String ISSUER_URI = "https://duocazurerober.b2clogin.com/tfp/58e10a15-d645-4537-93e1-d97ceced4503/b2c_1_evento_tickets/v2.0/";
+
+    @Bean
+    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+        http
+                .csrf(csrf -> csrf.disable())
+                .authorizeHttpRequests(auth -> auth
+                        .requestMatchers("/actuator/health").permitAll()
+                        .anyRequest().authenticated())
+                .exceptionHandling(ex -> ex
+                        .accessDeniedHandler((request, response, accessDeniedException) -> {
+                            response.setStatus(HttpStatus.FORBIDDEN.value());
+                            response.setContentType("application/json");
+                            response.getWriter().write("{\"error\":\"Acceso denegado por rol insuficiente\"}");
+                        }))
+                .oauth2ResourceServer(oauth2 -> oauth2
+                        .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter())));
+        return http.build();
+    }
+
+    @Bean
+    public JwtDecoder jwtDecoder() {
+        String jwkSetUri = "https://duocazurerober.b2clogin.com/duocazurerober.onmicrosoft.com/b2c_1_evento_tickets/discovery/v2.0/keys";
+
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(jwkSetUri).build();
+
+        OAuth2TokenValidator<Jwt> audienceValidator = jwt -> {
+            List<String> aud = jwt.getAudience();
+            if (aud != null && (aud.contains(CLIENT_ID) || CLIENT_ID.equals(jwt.getClaimAsString("azp")))) {
+                return OAuth2TokenValidatorResult.success();
+            }
+            return OAuth2TokenValidatorResult.failure(
+                    new OAuth2Error("invalid_token", "Audience inválida", null));
+        };
+
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
+                JwtValidators.createDefaultWithIssuer(ISSUER_URI),
+                audienceValidator));
+        return decoder;
+    }
+
+    private JwtAuthenticationConverter jwtAuthenticationConverter() {
+        JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
+        converter.setJwtGrantedAuthoritiesConverter(jwt -> {
+            String role = jwt.getClaimAsString("extension_consultaRole");
+            if (role == null || role.isBlank()) {
+                return List.of();
+            }
+            return List.of(new SimpleGrantedAuthority("ROLE_" + role.trim().toUpperCase()));
+        });
+        return converter;
+    }
+}
+
+--- ./src/main/java/com/example/idasss3/controller/PersonaController.java ---
+package com.example.idasss3.controller;
+
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.example.idasss3.model.Persona;
+
+@RestController
+@RequestMapping("/persona")
+public class PersonaController {
+
+    private static final String CONSULTA_ROLE_CLAIM = "extension_consultaRole";
+
+    @PreAuthorize("hasRole('ADMIN')")
+    @GetMapping("/me")
+    public ResponseEntity<Persona> getAuthenticatedPersona(@AuthenticationPrincipal Jwt jwt) {
+        Persona persona = new Persona(
+            jwt.getSubject(),
+            firstAvailableClaim(jwt, "name", "given_name"),
+            firstAvailableClaim(jwt, "emails", "email", "preferred_username"),
+            jwt.getClaimAsString(CONSULTA_ROLE_CLAIM)
+        );
+
+        return ResponseEntity.ok(persona);
+    }
+
+    private String firstAvailableClaim(Jwt jwt, String... claimNames) {
+        for (String claimName : claimNames) {
+            Object value = jwt.getClaim(claimName);
+            if (value instanceof String text && !text.isBlank()) {
+                return text;
+            }
+            if (value instanceof Iterable<?> values) {
+                for (Object item : values) {
+                    if (item instanceof String text && !text.isBlank()) {
+                        return text;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+}
+
+--- ./src/main/java/com/example/idasss3/controller/S3Controller.java ---
+package com.example.idasss3.controller;
+
+import java.util.List;
+
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.example.idasss3.service.S3Service;
+
+/**
+ * REST controller that exposes endpoints for interacting with Amazon S3.
+ * The endpoints are secured by Spring Security and require a valid JWT
+ * issued by the configured identity provider. Clients should include
+ * an Authorization header with a Bearer token to access these endpoints.
+ */
+@RestController
+@RequestMapping("/s3")
+public class S3Controller {
+
+    private final S3Service s3Service;
+
+    public S3Controller(S3Service s3Service) {
+        this.s3Service = s3Service;
+    }
+
+    /**
+     * Lists the object keys available in the configured S3 bucket. This
+     * endpoint is protected and only accessible to callers with a valid
+     * JWT token. See the README for details on how to obtain and use
+     * tokens when testing the API.
+     *
+     * @return a list of filenames stored in S3
+     */
+    @PreAuthorize("hasRole('ADMIN')")
+    @GetMapping("/files")
+    public ResponseEntity<List<String>> listFiles() {
+        List<String> files = s3Service.listObjectKeys();
+        return ResponseEntity.ok(files);
+    }
+}
+--- ./src/main/java/com/example/idasss3/controller/TicketController.java ---
+package com.example.idasss3.controller;
+
+import com.example.idasss3.service.S3Service;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.*;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+@RestController
+@RequestMapping("/api/tickets")
+public class TicketController {
+
+    public record Ticket(
+            String id,
+            String eventoId,
+            String usuarioId,
+            String asiento,
+            double precio,
+            String estado,
+            Instant creadoEn
+    ) {}
+
+    public record TicketRequest(
+            String eventoId,
+            String usuarioId,
+            String asiento,
+            double precio
+    ) {}
+
+    public record TicketUpdateRequest(
+            String asiento,
+            Double precio,
+            String estado
+    ) {}
+
+    private final Map<String, Ticket> tickets = new ConcurrentHashMap<>();
+    private final S3Service s3Service;
+
+    public TicketController(S3Service s3Service) {
+        this.s3Service = s3Service;
+    }
+
+    @PreAuthorize("hasRole('ADMIN')")
+    @PostMapping
+    public ResponseEntity<Ticket> generarTicket(@RequestBody TicketRequest req) {
+        String id = "TCK-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+        Ticket ticket = new Ticket(
+                id,
+                req.eventoId(),
+                req.usuarioId(),
+                req.asiento(),
+                req.precio(),
+                "RESERVADO",
+                Instant.now()
+        );
+        tickets.put(id, ticket);
+        return ResponseEntity.status(HttpStatus.CREATED).body(ticket);
+    }
+
+    @PreAuthorize("hasRole('ADMIN')")
+    @PostMapping("/{ticketId}/s3")
+    public ResponseEntity<?> subirTicketAS3(@PathVariable String ticketId) {
+        Ticket ticket = tickets.get(ticketId);
+        if (ticket == null) {
+            return ResponseEntity.notFound().build();
+        }
+        String key = String.format("eventos/%s/usuarios/%s/%s.json",
+                ticket.eventoId(), ticket.usuarioId(), ticket.id());
+        String payload = String.format(
+                "{\"id\":\"%s\",\"eventoId\":\"%s\",\"usuarioId\":\"%s\",\"asiento\":\"%s\",\"precio\":%.2f,\"estado\":\"%s\"}",
+                ticket.id(), ticket.eventoId(), ticket.usuarioId(), ticket.asiento(), ticket.precio(), ticket.estado()
+        );
+        s3Service.uploadTicket(key, payload);
+        return ResponseEntity.ok(Map.of("message", "Ticket subido a S3", "s3Key", key));
+    }
+
+    @PreAuthorize("hasRole('DOWNLOAD')")
+    @GetMapping("/download")
+    public ResponseEntity<byte[]> descargarTickets(
+            @RequestParam(required = false) String usuarioId,
+            @RequestParam(required = false) String eventoId) throws IOException {
+
+        List<Ticket> filtrados = tickets.values().stream()
+                .filter(t -> usuarioId == null || usuarioId.isBlank() || t.usuarioId().equalsIgnoreCase(usuarioId))
+                .filter(t -> eventoId == null || eventoId.isBlank() || t.eventoId().equalsIgnoreCase(eventoId))
+                .toList();
+
+        if (filtrados.isEmpty()) {
+            return ResponseEntity.notFound().build();
+        }
+
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (ZipOutputStream zos = new ZipOutputStream(baos, StandardCharsets.UTF_8)) {
+            for (Ticket t : filtrados) {
+                String key = String.format("eventos/%s/usuarios/%s/%s.json",
+                        t.eventoId(), t.usuarioId(), t.id());
+                byte[] data;
+                try {
+                    data = s3Service.downloadObject(key);
+                } catch (Exception ex) {
+                    String json = String.format(
+                            "{\"id\":\"%s\",\"eventoId\":\"%s\",\"usuarioId\":\"%s\",\"asiento\":\"%s\",\"precio\":%.2f,\"estado\":\"%s\"}",
+                            t.id(), t.eventoId(), t.usuarioId(), t.asiento(), t.precio(), t.estado()
+                    );
+                    data = json.getBytes(StandardCharsets.UTF_8);
+                }
+                zos.putNextEntry(new ZipEntry(t.id() + ".json"));
+                zos.write(data);
+                zos.closeEntry();
+            }
+        }
+
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"tickets.zip\"")
+                .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .body(baos.toByteArray());
+    }
+
+    @PreAuthorize("hasRole('ADMIN')")
+    @PutMapping("/{ticketId}")
+    public ResponseEntity<Ticket> modificarTicket(
+            @PathVariable String ticketId,
+            @RequestBody TicketUpdateRequest req) {
+        Ticket actual = tickets.get(ticketId);
+        if (actual == null) {
+            return ResponseEntity.notFound().build();
+        }
+        Ticket actualizado = new Ticket(
+                actual.id(),
+                actual.eventoId(),
+                actual.usuarioId(),
+                req.asiento() != null ? req.asiento() : actual.asiento(),
+                req.precio() != null ? req.precio() : actual.precio(),
+                req.estado() != null ? req.estado() : actual.estado(),
+                actual.creadoEn()
+        );
+        tickets.put(ticketId, actualizado);
+        return ResponseEntity.ok(actualizado);
+    }
+
+    @PreAuthorize("hasRole('ADMIN')")
+    @DeleteMapping("/{ticketId}")
+    public ResponseEntity<?> eliminarTicket(@PathVariable String ticketId) {
+        Ticket eliminado = tickets.remove(ticketId);
+        if (eliminado == null) {
+            return ResponseEntity.notFound().build();
+        }
+        String key = String.format("eventos/%s/usuarios/%s/%s.json",
+                eliminado.eventoId(), eliminado.usuarioId(), eliminado.id());
+        try {
+            s3Service.deleteObject(key);
+        } catch (Exception ignored) {
+        }
+        return ResponseEntity.ok(Map.of("message", "Ticket eliminado", "id", ticketId));
+    }
+
+    @PreAuthorize("hasRole('ADMIN')")
+    @GetMapping("/stats/events/{eventoId}")
+    public ResponseEntity<?> estadisticasPorEvento(@PathVariable String eventoId) {
+        List<Ticket> delEvento = tickets.values().stream()
+                .filter(t -> t.eventoId().equalsIgnoreCase(eventoId))
+                .toList();
+
+        long totalReservas = delEvento.size();
+        long vendidos = delEvento.stream().filter(t -> "VENDIDO".equalsIgnoreCase(t.estado())).count();
+        long reservados = delEvento.stream().filter(t -> "RESERVADO".equalsIgnoreCase(t.estado())).count();
+        double ventasTotales = delEvento.stream()
+                .filter(t -> !"CANCELADO".equalsIgnoreCase(t.estado()))
+                .mapToDouble(Ticket::precio)
+                .sum();
+
+        Map<String, Object> stats = new LinkedHashMap<>();
+        stats.put("eventoId", eventoId);
+        stats.put("totalReservas", totalReservas);
+        stats.put("ticketsReservados", reservados);
+        stats.put("ticketsVendidos", vendidos);
+        stats.put("ventasTotales", ventasTotales);
+        return ResponseEntity.ok(stats);
+    }
+}
+
+--- ./src/main/java/com/example/idasss3/model/Persona.java ---
+package com.example.idasss3.model;
+
+public record Persona(
+    String id,
+    String nombre,
+    String email,
+    String consultaRole
+) {
+}
+
+--- ./src/main/java/com/example/idasss3/service/S3Service.java ---
+package com.example.idasss3.service;
+
+import com.amazonaws.services.s3.AmazonS3;
+import com.amazonaws.services.s3.AmazonS3ClientBuilder;
+import com.amazonaws.services.s3.model.ListObjectsV2Request;
+import com.amazonaws.services.s3.model.ListObjectsV2Result;
+import com.amazonaws.services.s3.model.ObjectMetadata;
+import com.amazonaws.services.s3.model.PutObjectRequest;
+import com.amazonaws.services.s3.model.S3Object;
+import com.amazonaws.services.s3.model.S3ObjectSummary;
+import com.amazonaws.util.IOUtils;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.stream.Collectors;
+
+@Service
+public class S3Service {
+
+    private final AmazonS3 s3Client;
+    private final String bucketName;
+
+    public S3Service(
+            @Value("${aws.region}") String region,
+            @Value("${aws.s3.bucket-name}") String bucketName) {
+        this.bucketName = bucketName;
+        this.s3Client = AmazonS3ClientBuilder.standard()
+                .withRegion(region)
+                .build();
+    }
+
+    public List<String> listObjectKeys() {
+        ListObjectsV2Request req = new ListObjectsV2Request().withBucketName(bucketName);
+        ListObjectsV2Result result = s3Client.listObjectsV2(req);
+        return result.getObjectSummaries().stream()
+                .map(S3ObjectSummary::getKey)
+                .collect(Collectors.toList());
+    }
+
+    public String uploadTicket(String key, String content) {
+        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+        ObjectMetadata metadata = new ObjectMetadata();
+        metadata.setContentType("application/json");
+        metadata.setContentLength(bytes.length);
+
+        PutObjectRequest request = new PutObjectRequest(
+                bucketName,
+                key,
+                new ByteArrayInputStream(bytes),
+                metadata
+        );
+        s3Client.putObject(request);
+        return key;
+    }
+
+    public byte[] downloadObject(String key) throws IOException {
+        S3Object object = s3Client.getObject(bucketName, key);
+        try (var is = object.getObjectContent()) {
+            return IOUtils.toByteArray(is);
+        }
+    }
+
+    public void deleteObject(String key) {
+        s3Client.deleteObject(bucketName, key);
+    }
+}
